@@ -18,6 +18,10 @@ class RmtEncodingPixelStrip_ extends PixelStrip:
   // Newer WS2812B parts need more than 280us of low to latch a frame.
   static RESET_ ::= 300_000
 
+  // The size of the DMA buffer in the unit of the RMT library. On the ESP32-S3
+  // a block has 192 bytes, so this is 3KB of internal RAM.
+  static DMA-BLOCK-COUNT_ ::= 16
+
   out_/rmt.Out? := ?
   encoder_/rmt.Encoder? := ?
 
@@ -27,15 +31,7 @@ class RmtEncodingPixelStrip_ extends PixelStrip:
   // __TYPE-MIGRATION__ pin: gpio.Pin. Deprecated. Provide an integer instead.
   // __TYPE-MIGRATION__ pin: int
   constructor pixels/int --pin/any --bytes-per-pixel/int=3 --memory-block-count/int?=null:
-    // Four blocks give the interrupt-driven encoder room to tolerate Wi-Fi
-    // and audio interrupt latency on the classic ESP32. Other variants have
-    // fewer blocks; retain their existing default until measured separately.
-    if memory-block-count == null:
-      memory-block-count = system.architecture == system.ARCHITECTURE-ESP32 ? 4 : 1
-    out_ = rmt.Out
-        pin
-        --memory-blocks=memory-block-count
-        --resolution=RESOLUTION_
+    out_ = open-channel_ pin memory-block-count
 
     zero-signal := rmt.Signals.alternating
         --resolution=RESOLUTION_
@@ -68,6 +64,31 @@ class RmtEncodingPixelStrip_ extends PixelStrip:
 
   is-closed -> bool:
     return out_ == null
+
+  /**
+  Opens the output channel.
+
+  If $memory-block-count is null, picks the best buffer that is still available.
+    The interrupt handler must refill the buffer in time. With one memory block
+    it has around 40us for that (30us on the ESP32-S3), which isn't enough when
+    its code has to be loaded from flash first, or when Wi-Fi is active. The
+    strip then shows wrong colors.
+  */
+  static open-channel_ pin/any memory-block-count/int? -> rmt.Out:
+    if memory-block-count: return open-channel_ pin --blocks=memory-block-count
+
+    architecture := system.architecture
+    // If a channel can't be opened, because the DMA channel or the memory blocks
+    // are already in use, or because there isn't enough memory, try with less.
+    if architecture == system.ARCHITECTURE-ESP32S3:
+      catch: return open-channel_ pin --blocks=DMA-BLOCK-COUNT_ --dma
+    else if architecture == system.ARCHITECTURE-ESP32:
+      catch: return open-channel_ pin --blocks=4
+      catch: return open-channel_ pin --blocks=2
+    return open-channel_ pin --blocks=1
+
+  static open-channel_ pin/any --blocks/int --dma/bool=false -> rmt.Out:
+    return rmt.Out pin --memory-blocks=blocks --dma=dma --resolution=RESOLUTION_
 
   output-interleaved interleaved-data/ByteArray -> none:
     out_.write interleaved-data --encoder=encoder_
