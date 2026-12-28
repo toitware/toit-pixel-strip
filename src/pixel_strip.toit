@@ -86,11 +86,20 @@ abstract class PixelStrip:
     of UART peripherals the RMT should work fine. It is, probably, also the better choice for
     few pixels.
 
-  The $memory-block-count specifies how many memory blocks of the RMT
-    peripheral to use. The default is 4 on the classic ESP32 and 1 on other
-    variants. More memory gives the encoder additional time to service
-    interrupts while Wi-Fi or audio is active. These blocks are shared with
-    other RMT users. The maximum is 8 on the ESP32 and lower on some variants.
+  By default, the driver uses the most reliable configuration of the chip:
+  - ESP32-S3: DMA with a buffer of 3KB of internal RAM. Only one RMT output of the
+    chip can use DMA. If it is already in use, the strip uses one memory block.
+  - ESP32: 4 of the 8 memory blocks, or 2 or 1 if there aren't enough left.
+  - Other variants: 1 memory block.
+
+  With only one memory block, frames can be damaged while Wi-Fi is active or
+    other code runs. More memory gives the encoder additional time to service
+    interrupts.
+
+  Use $memory-block-count to choose the number of memory blocks. The strip then
+    doesn't use DMA, and the constructor throws if the blocks aren't available.
+    The blocks are shared with other RMT users. The maximum is 8 on the ESP32
+    and lower on other variants.
 
   If your strip is RGB (24 bits per pixel), leave $bytes-per-pixel at
     3.  For RGB+WW (warm white) strips with 32 bits per pixel, specify
